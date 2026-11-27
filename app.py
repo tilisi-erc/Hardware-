@@ -3,11 +3,14 @@ from werkzeug.utils import secure_filename
 import json, os, uuid
 from functools import wraps
 
-app = Flask(__name__)
+app = Flask(__name__, template_folder='.', static_folder='.')  # FIX: look in root also
 UPLOAD_FOLDER = 'static/uploads'
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
-PRODUCTS_FILE = 'products.json'
 
+# FIX: Render is case-sensitive - check both names
+PRODUCTS_FILE = 'products.json'
+if not os.path.exists(PRODUCTS_FILE) and os.path.exists('Products.json'):
+    PRODUCTS_FILE = 'Products.json'
 if not os.path.exists(PRODUCTS_FILE):
     with open(PRODUCTS_FILE, 'w') as f:
         json.dump([], f)
@@ -30,18 +33,29 @@ def requires_auth(f):
 
 def load_products():
     try:
-        with open(PRODUCTS_FILE,'r') as f: return json.load(f)
+        with open(PRODUCTS_FILE,'r') as f: 
+            data=json.load(f)
+            return data if isinstance(data, list) else []
     except: return []
 
 def save_products(data):
     with open(PRODUCTS_FILE,'w') as f: json.dump(data,f,indent=2)
 
 @app.route('/')
-def index(): return render_template('index.html', whatsapp=WHATSAPP, till=TILL)
+def index(): 
+    try:
+        return render_template('index.html', whatsapp=WHATSAPP, till=TILL)
+    except:
+        # fallback if templates folder missing
+        return render_template('templates/index.html', whatsapp=WHATSAPP, till=TILL) if os.path.exists('templates/index.html') else f"<h1>Elshaddai Hardware</h1><p>WhatsApp {WHATSAPP} Till {TILL}</p><p>Add index.html to templates/</p><a href='/api/products'>API</a>"
 
 @app.route('/admin')
 @requires_auth
-def admin(): return render_template('admin.html', whatsapp=WHATSAPP, till=TILL)
+def admin(): 
+    try:
+        return render_template('admin.html', whatsapp=WHATSAPP, till=TILL)
+    except:
+        return render_template('templates/admin.html', whatsapp=WHATSAPP, till=TILL) if os.path.exists('templates/admin.html') else "<h1>Admin</h1><p>admin.html not found in templates/</p>"
 
 @app.route('/api/products')
 def api_products():
@@ -82,4 +96,9 @@ def api_delete(pid):
 @app.route('/static/uploads/<path:filename>')
 def uploads(filename): return send_from_directory(UPLOAD_FOLDER, filename)
 
-if __name__=='__main__': app.run(host='0.0.0.0', port=5000, debug=True)
+@app.route('/health')
+def health(): return "OK"
+
+if __name__=='__main__': 
+    port=int(os.environ.get("PORT", 5000))
+    app.run(host='0.0.0.0', port=port, debug=False)
