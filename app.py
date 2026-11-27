@@ -3,11 +3,10 @@ from werkzeug.utils import secure_filename
 import json, os, uuid
 from functools import wraps
 
-app = Flask(__name__, template_folder='.', static_folder='.')  # FIX: look in root also
+app = Flask(__name__, template_folder='.', static_folder='.')
 UPLOAD_FOLDER = 'static/uploads'
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 
-# FIX: Render is case-sensitive - check both names
 PRODUCTS_FILE = 'products.json'
 if not os.path.exists(PRODUCTS_FILE) and os.path.exists('Products.json'):
     PRODUCTS_FILE = 'Products.json'
@@ -21,7 +20,6 @@ WHATSAPP = "254141844181"
 TILL = "6899566"
 
 def check_auth(u,p): return u==ADMIN_USER and p==ADMIN_PASS
-
 def requires_auth(f):
     @wraps(f)
     def d(*a,**k):
@@ -37,26 +35,43 @@ def load_products():
             data=json.load(f)
             return data if isinstance(data, list) else []
     except: return []
-
 def save_products(data):
     with open(PRODUCTS_FILE,'w') as f: json.dump(data,f,indent=2)
 
+# --- PWA + ROOT FETCH ---
 @app.route('/')
 def index(): 
+    if os.path.exists('index.html'):
+        return send_from_directory('.', 'index.html')
     try:
         return render_template('index.html', whatsapp=WHATSAPP, till=TILL)
     except:
-        # fallback if templates folder missing
-        return render_template('templates/index.html', whatsapp=WHATSAPP, till=TILL) if os.path.exists('templates/index.html') else f"<h1>Elshaddai Hardware</h1><p>WhatsApp {WHATSAPP} Till {TILL}</p><p>Add index.html to templates/</p><a href='/api/products'>API</a>"
+        return f"<h1>Elshaddai Hardware</h1><p>Add index.html to ROOT</p><p>WA {WHATSAPP} Till {TILL}</p><a href='/admin'>Admin</a>"
 
 @app.route('/admin')
 @requires_auth
 def admin(): 
+    if os.path.exists('admin.html'):
+        return send_from_directory('.', 'admin.html')
     try:
         return render_template('admin.html', whatsapp=WHATSAPP, till=TILL)
     except:
-        return render_template('templates/admin.html', whatsapp=WHATSAPP, till=TILL) if os.path.exists('templates/admin.html') else "<h1>Admin</h1><p>admin.html not found in templates/</p>"
+        return "<h1>Admin</h1><p>admin.html not found in ROOT</p>"
 
+# PWA FILES FOR APK
+@app.route('/manifest.json')
+def manifest():
+    if os.path.exists('manifest.json'):
+        return send_from_directory('.', 'manifest.json', mimetype='application/manifest+json')
+    return jsonify({"error":"manifest.json not found"}),404
+
+@app.route('/service-worker.js')
+def sw():
+    if os.path.exists('service-worker.js'):
+        return send_from_directory('.', 'service-worker.js', mimetype='application/javascript')
+    return "/* no sw */",404
+
+# --- API ---
 @app.route('/api/products')
 def api_products():
     q=request.args.get('q','').lower()
@@ -76,14 +91,33 @@ def api_add():
         path=os.path.join(UPLOAD_FOLDER,fname)
         file.save(path)
         return "/"+path
-    price=float(request.form.get('price',0))
-    discount=request.form.get('discount_price')
-    discount=float(discount) if discount else None
-    disc_per=0
-    if discount and discount<price: disc_per=round((price-discount)/price*100)
-    new_p={"id":str(uuid.uuid4())[:8],"name":request.form.get('name'),"category":request.form.get('category'),"sku":request.form.get('sku'),"price":price,"discount_price":discount,"discount_percent":disc_per,"unit":request.form.get('unit'),"stock":int(request.form.get('stock',0)),"description":request.form.get('description'),"images":{"front":save_file(request.files.get('front')),"back":save_file(request.files.get('back')),"side":save_file(request.files.get('side'))}}
-    products.append(new_p); save_products(products)
-    return jsonify({"status":"saved","product":new_p})
+    try:
+        price=float(request.form.get('price',0))
+        discount=request.form.get('discount_price')
+        discount=float(discount) if discount else None
+        disc_per=0
+        if discount and discount<price: disc_per=round((price-discount)/price*100)
+        new_p={
+            "id":str(uuid.uuid4())[:8],
+            "name":request.form.get('name'),
+            "category":request.form.get('category'),
+            "sku":request.form.get('sku'),
+            "price":price,
+            "discount_price":discount,
+            "discount_percent":disc_per,
+            "unit":request.form.get('unit'),
+            "stock":int(request.form.get('stock') or 0),
+            "description":request.form.get('description'),
+            "images":{
+                "front":save_file(request.files.get('front')),
+                "back":save_file(request.files.get('back')),
+                "side":save_file(request.files.get('side'))
+            }
+        }
+        products.append(new_p); save_products(products)
+        return jsonify({"status":"saved","product":new_p})
+    except Exception as e:
+        return jsonify({"status":"error","msg":str(e)}),500
 
 @app.route('/api/admin/products/<pid>', methods=['DELETE'])
 @requires_auth
@@ -97,7 +131,7 @@ def api_delete(pid):
 def uploads(filename): return send_from_directory(UPLOAD_FOLDER, filename)
 
 @app.route('/health')
-def health(): return "OK"
+def health(): return "OK - https://hardware-5vvv.onrender.com/"
 
 if __name__=='__main__': 
     port=int(os.environ.get("PORT", 5000))
