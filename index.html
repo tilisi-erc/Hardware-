@@ -1,6 +1,15 @@
 <!DOCTYPE html>
 <html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'>
 <title>Elshaddai's Hardware, Paint and Electricals</title>
+
+<!-- PWA / APK FILES -->
+<link rel="manifest" href="/manifest.json">
+<meta name="theme-color" content="#0a7a0a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="apple-touch-icon" href="https://cdn-icons-png.flaticon.com/512/1087/1087815.png">
+<link rel="icon" type="image/png" href="https://cdn-icons-png.flaticon.com/512/1087/1087815.png">
+
 <style>
 body{font-family:sans-serif;margin:0;background:#f8f9fa}
 header{background:#0a7a0a;color:white;padding:12px 14px;position:sticky;top:0;z-index:10;display:flex;justify-content:space-between;align-items:center}
@@ -19,12 +28,15 @@ input{width:100%;padding:13px 18px;border-radius:30px;border:1px solid #ddd;box-
 .basket{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#0a7a0a;color:white;padding:14px 22px;border-radius:30px;font-weight:900;box-shadow:0 6px 18px #0003;width:88%;display:flex;justify-content:space-between;z-index:20;cursor:pointer}
 .modal{display:none;position:fixed;top:0;left:0;width:100%;height:100%;background:#0008;z-index:30}
 .modal-content{background:white;margin:5% auto;width:92%;max-width:500px;border-radius:18px;padding:16px}
+#installBtn{display:none;position:fixed;bottom:78px;left:50%;transform:translateX(-50%);background:#ffeb00;color:#000;padding:10px 18px;border-radius:30px;font-weight:900;z-index:21;box-shadow:0 4px 12px #0003;border:none}
 </style>
 </head><body>
 <header><div><b>Elshaddai's Hardware</b><br><small>Paint & Electricals • Till 6899566</small></div><div style='background:white;color:#0a7a0a;padding:6px 12px;border-radius:20px;font-weight:900'>🧺 <span id='bcount'>0</span></div></header>
 <div style='padding:12px;background:white;position:sticky;top:56px;z-index:9'><input id='search' placeholder='Search cement, paint, mabati, cables...' oninput='loadProducts()'></div>
 <div class='cat' id='cats'><button class='active' onclick="setCat('All',this)">All</button><button onclick="setCat('Cement',this)">Cement</button><button onclick="setCat('Paint',this)">Paint</button><button onclick="setCat('Electricals',this)">Electricals</button><button onclick="setCat('Mabati',this)">Mabati</button><button onclick="setCat('Pipes & Fittings',this)">Pipes</button><button onclick="setCat('Tools',this)">Tools</button></div>
 <div class='grid' id='grid'><p style='padding:20px'>Loading products...</p></div>
+
+<button id="installBtn" onclick="installPWA()">📲 Install App</button>
 <div class='basket' onclick='openBasket()'><span>🧺 Basket (<span id='bcount2'>0</span>)</span><span style='background:white;color:#0a7a0a;padding:4px 12px;border-radius:20px'>WhatsApp Order</span></div>
 
 <div id='basketModal' class='modal'><div class='modal-content'><h3>Your Basket 🧺</h3><div id='basketList'></div><hr><div style='display:flex;justify-content:space-between;font-weight:900'><span>Total:</span><span id='btotal'>KES 0</span></div><button onclick='orderWA()' style='width:100%;background:#25D366;color:white;border:none;padding:14px;border-radius:12px;font-weight:900;margin-top:12px'>📲 Order via WhatsApp 254141844181</button><button onclick='closeBasket()' style='width:100%;background:#eee;border:none;padding:12px;border-radius:12px;margin-top:8px'>Continue Browsing</button></div></div>
@@ -44,4 +56,15 @@ function orderWA(){let msg=`Habari Elshaddai's Hardware, Paint and Electricals,%
 function openView(id){let p=allProducts.find(x=>x.id==id);document.getElementById('v_front').src=p.images.front;document.getElementById('v_back').src=p.images.back||p.images.front;document.getElementById('v_side').src=p.images.side||p.images.front;document.getElementById('v_name').innerText=p.name;document.getElementById('v_desc').innerText=(p.description||'')+`\n\nCategory: ${p.category} | SKU: ${p.sku} | Stock: ${p.stock} ${p.unit} | Price: KES ${p.discount_price||p.price}`;document.getElementById('v_price').innerText='KES '+(p.discount_price||p.price);document.getElementById('viewModal').style.display='block';}
 function closeView(){document.getElementById('viewModal').style.display='none';}
 loadProducts();
+
+// --- PWA INSTALL ---
+let deferredPrompt;
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault(); deferredPrompt = e;
+  document.getElementById('installBtn').style.display='block';
+});
+function installPWA(){
+  if(deferredPrompt){deferredPrompt.prompt(); deferredPrompt.userChoice.then(()=>{deferredPrompt=null; document.getElementById('installBtn').style.display='none';});}
+}
+if('serviceWorker' in navigator){navigator.serviceWorker.register('/service-worker.js');}
 </script></body></html>
