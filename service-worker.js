@@ -1,0 +1,13 @@
+const CACHE_NAME = 'elshaddai-v1';
+const URLS = ['/', '/manifest.json'];
+
+self.addEventListener('install', e => {
+  e.waitUntil(caches.open(CACHE_NAME).then(c => c.addAll(URLS)));
+});
+self.addEventListener('fetch', e => {
+  e.respondWith(
+    caches.match(e.request).then(res => {
+      return res || fetch(e.request).catch(()=>caches.match('/'));
+    })
+  );
+});
