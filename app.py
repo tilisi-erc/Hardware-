@@ -7,17 +7,42 @@ app = Flask(__name__, template_folder='.', static_folder='.')
 UPLOAD_FOLDER = 'static/uploads'
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 
-# ==== JSONBIN PERMANENT STORAGE ====
+# ==== NEON POSTGRES (NEW PERMANENT) ====
+DATABASE_URL = os.environ.get("DATABASE_URL")
+USE_POSTGRES = bool(DATABASE_URL)
+
+# ==== JSONBIN OLD (Fallback) ====
 JSONBIN_BIN_ID = "690aa78a9ae09061bb858076"
 JSONBIN_KEY = "$2a$10$G9G9Bv0MsBs3wOQ1whHD4uZMeKRMlvOAF250WauOKtsIgXJYOeXxS"
-# ====================================
-
 PRODUCTS_FILE = 'products.json'
 
 ADMIN_USER = "elshaddai"
 ADMIN_PASS = "Elshaddai@2026"
 WHATSAPP = "254141844181"
 TILL = "6899566"
+
+def get_pg_conn():
+    import psycopg2
+    return psycopg2.connect(DATABASE_URL, sslmode='require')
+
+def init_db():
+    if not USE_POSTGRES: return
+    try:
+        conn = get_pg_conn()
+        cur = conn.cursor()
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS products (
+                id TEXT PRIMARY KEY,
+                data JSONB
+            );
+        """)
+        conn.commit()
+        cur.close(); conn.close()
+        print("Postgres table ready")
+    except Exception as e:
+        print(f"DB init error: {e}")
+
+init_db()
 
 def check_auth(u,p): return u==ADMIN_USER and p==ADMIN_PASS
 def requires_auth(f):
@@ -30,46 +55,66 @@ def requires_auth(f):
     return d
 
 def load_products():
-    # 1. Try JSONBin (PERMANENT - survives Render sleep)
+    # 1. POSTGRES (Neon - permanent)
+    if USE_POSTGRES:
+        try:
+            conn = get_pg_conn()
+            cur = conn.cursor()
+            cur.execute("SELECT data FROM products;")
+            rows = cur.fetchall()
+            cur.close(); conn.close()
+            return [r[0] for r in rows]
+        except Exception as e:
+            print(f"Postgres load error: {e}")
+
+    # 2. JSONBin (your old permanent)
     try:
         r = requests.get(f"https://api.jsonbin.io/v3/b/{JSONBIN_BIN_ID}/latest",
                          headers={"X-Master-Key": JSONBIN_KEY}, timeout=10)
         if r.status_code == 200:
             data = r.json().get('record', [])
             if isinstance(data, list) and len(data) > 0:
-                # Save local backup too
                 with open(PRODUCTS_FILE, 'w') as f:
                     json.dump(data, f, indent=2)
                 return data
     except Exception as e:
         print(f"JSONBin load error: {e}")
     
-    # 2. Fallback to local file
+    # 3. Local file
     try:
         if os.path.exists(PRODUCTS_FILE):
             with open(PRODUCTS_FILE,'r') as f: 
                 data=json.load(f)
                 return data if isinstance(data, list) else []
-        if os.path.exists('Products.json'):
-            with open('Products.json','r') as f: 
-                return json.load(f)
     except: pass
     return []
 
+def save_products_postgres(all_products):
+    try:
+        conn = get_pg_conn()
+        cur = conn.cursor()
+        cur.execute("DELETE FROM products;")
+        for p in all_products:
+            cur.execute("INSERT INTO products (id, data) VALUES (%s, %s)",
+                        (p['id'], json.dumps(p)))
+        conn.commit()
+        cur.close(); conn.close()
+    except Exception as e:
+        print(f"Postgres save error: {e}")
+
 def save_products(data):
-    # 1. Save local
     with open(PRODUCTS_FILE,'w') as f: 
         json.dump(data,f,indent=2)
-    # 2. Save to JSONBin PERMANENT
-    try:
-        r = requests.put(f"https://api.jsonbin.io/v3/b/{JSONBIN_BIN_ID}",
+    if USE_POSTGRES:
+        save_products_postgres(data)
+    else:
+        try:
+            requests.put(f"https://api.jsonbin.io/v3/b/{JSONBIN_BIN_ID}",
                          headers={"X-Master-Key": JSONBIN_KEY, "Content-Type":"application/json"},
                          json=data, timeout=10)
-        print(f"JSONBin save: {r.status_code}")
-    except Exception as e:
-        print(f"JSONBin save error: {e}")
+        except: pass
 
-# --- PWA + ROOT FETCH ---
+# --- ROUTES (Same as yours) ---
 @app.route('/')
 def index(): 
     if os.path.exists('index.html'):
@@ -77,7 +122,7 @@ def index():
     try:
         return render_template('index.html', whatsapp=WHATSAPP, till=TILL)
     except:
-        return f"<h1>Elshaddai Hardware</h1><p>Add index.html to ROOT</p><p>WA {WHATSAPP} Till {TILL}</p><a href='/admin'>Admin</a>"
+        return f"<h1>Elshaddai Hardware</h1><p>WA {WHATSAPP} Till {TILL}</p><a href='/admin'>Admin</a>"
 
 @app.route('/admin')
 @requires_auth
@@ -87,9 +132,8 @@ def admin():
     try:
         return render_template('admin.html', whatsapp=WHATSAPP, till=TILL)
     except:
-        return "<h1>Admin</h1><p>admin.html not found in ROOT</p>"
+        return "<h1>Admin</h1><p>admin.html not found</p>"
 
-# PWA FILES FOR APK
 @app.route('/manifest.json')
 def manifest():
     fname = 'manifest.json' if os.path.exists('manifest.json') else 'Manifest.json' if os.path.exists('Manifest.json') else None
@@ -103,7 +147,6 @@ def sw():
         return send_from_directory('.', 'service-worker.js', mimetype='application/javascript')
     return "/* no sw */",404
 
-# --- API ---
 @app.route('/api/products')
 def api_products():
     q=request.args.get('q','').lower()
@@ -116,7 +159,6 @@ def api_products():
 @app.route('/api/admin/products', methods=['POST'])
 @requires_auth
 def api_add():
-    products=load_products()
     def save_file(file):
         if not file or file.filename=='': return ""
         fname=str(uuid.uuid4())[:8]+"_"+secure_filename(file.filename)
@@ -146,7 +188,15 @@ def api_add():
                 "side":save_file(request.files.get('side'))
             }
         }
-        products.append(new_p); save_products(products)
+        if USE_POSTGRES:
+            conn = get_pg_conn()
+            cur = conn.cursor()
+            cur.execute("INSERT INTO products (id, data) VALUES (%s, %s)", (new_p['id'], json.dumps(new_p)))
+            conn.commit()
+            cur.close(); conn.close()
+        else:
+            products=load_products()
+            products.append(new_p); save_products(products)
         return jsonify({"status":"saved","product":new_p})
     except Exception as e:
         return jsonify({"status":"error","msg":str(e)}),500
@@ -154,16 +204,23 @@ def api_add():
 @app.route('/api/admin/products/<pid>', methods=['DELETE'])
 @requires_auth
 def api_delete(pid):
-    products=load_products()
-    products=[p for p in products if p['id']!=pid]
-    save_products(products)
+    if USE_POSTGRES:
+        conn = get_pg_conn()
+        cur = conn.cursor()
+        cur.execute("DELETE FROM products WHERE id = %s", (pid,))
+        conn.commit()
+        cur.close(); conn.close()
+    else:
+        products=load_products()
+        products=[p for p in products if p['id']!=pid]
+        save_products(products)
     return jsonify({"status":"deleted"})
 
 @app.route('/static/uploads/<path:filename>')
 def uploads(filename): return send_from_directory(UPLOAD_FOLDER, filename)
 
 @app.route('/health')
-def health(): return "OK - https://hardware-5vvv.onrender.com/"
+def health(): return f"OK - DB: {'POSTGRES' if USE_POSTGRES else 'JSONBIN'}"
 
 if __name__=='__main__': 
     port=int(os.environ.get("PORT", 5000))
