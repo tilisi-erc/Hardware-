@@ -1,18 +1,18 @@
 from flask import Flask, request, jsonify, render_template, send_from_directory
 from werkzeug.utils import secure_filename
-import json, os, uuid
+import json, os, uuid, requests
 from functools import wraps
 
 app = Flask(__name__, template_folder='.', static_folder='.')
 UPLOAD_FOLDER = 'static/uploads'
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 
+# ==== JSONBIN PERMANENT STORAGE ====
+JSONBIN_BIN_ID = "690aa78a9ae09061bb858076"
+JSONBIN_KEY = "$2a$10$G9G9Bv0MsBs3wOQ1whHD4uZMeKRMlvOAF250WauOKtsIgXJYOeXxS"
+# ====================================
+
 PRODUCTS_FILE = 'products.json'
-if not os.path.exists(PRODUCTS_FILE) and os.path.exists('Products.json'):
-    PRODUCTS_FILE = 'Products.json'
-if not os.path.exists(PRODUCTS_FILE):
-    with open(PRODUCTS_FILE, 'w') as f:
-        json.dump([], f)
 
 ADMIN_USER = "elshaddai"
 ADMIN_PASS = "Elshaddai@2026"
@@ -30,13 +30,44 @@ def requires_auth(f):
     return d
 
 def load_products():
+    # 1. Try JSONBin (PERMANENT - survives Render sleep)
     try:
-        with open(PRODUCTS_FILE,'r') as f: 
-            data=json.load(f)
-            return data if isinstance(data, list) else []
-    except: return []
+        r = requests.get(f"https://api.jsonbin.io/v3/b/{JSONBIN_BIN_ID}/latest",
+                         headers={"X-Master-Key": JSONBIN_KEY}, timeout=10)
+        if r.status_code == 200:
+            data = r.json().get('record', [])
+            if isinstance(data, list) and len(data) > 0:
+                # Save local backup too
+                with open(PRODUCTS_FILE, 'w') as f:
+                    json.dump(data, f, indent=2)
+                return data
+    except Exception as e:
+        print(f"JSONBin load error: {e}")
+    
+    # 2. Fallback to local file
+    try:
+        if os.path.exists(PRODUCTS_FILE):
+            with open(PRODUCTS_FILE,'r') as f: 
+                data=json.load(f)
+                return data if isinstance(data, list) else []
+        if os.path.exists('Products.json'):
+            with open('Products.json','r') as f: 
+                return json.load(f)
+    except: pass
+    return []
+
 def save_products(data):
-    with open(PRODUCTS_FILE,'w') as f: json.dump(data,f,indent=2)
+    # 1. Save local
+    with open(PRODUCTS_FILE,'w') as f: 
+        json.dump(data,f,indent=2)
+    # 2. Save to JSONBin PERMANENT
+    try:
+        r = requests.put(f"https://api.jsonbin.io/v3/b/{JSONBIN_BIN_ID}",
+                         headers={"X-Master-Key": JSONBIN_KEY, "Content-Type":"application/json"},
+                         json=data, timeout=10)
+        print(f"JSONBin save: {r.status_code}")
+    except Exception as e:
+        print(f"JSONBin save error: {e}")
 
 # --- PWA + ROOT FETCH ---
 @app.route('/')
@@ -61,8 +92,9 @@ def admin():
 # PWA FILES FOR APK
 @app.route('/manifest.json')
 def manifest():
-    if os.path.exists('manifest.json'):
-        return send_from_directory('.', 'manifest.json', mimetype='application/manifest+json')
+    fname = 'manifest.json' if os.path.exists('manifest.json') else 'Manifest.json' if os.path.exists('Manifest.json') else None
+    if fname:
+        return send_from_directory('.', fname, mimetype='application/manifest+json')
     return jsonify({"error":"manifest.json not found"}),404
 
 @app.route('/service-worker.js')
